@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import "jsr:@std/dotenv/load";
+import "@std/dotenv/load";
 import type { Database } from "./database.types.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL");

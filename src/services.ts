@@ -131,8 +131,11 @@ export async function removeListFromGroup(groupId: string, rawListId: string) {
     return true;
 }
 
-export async function getWish(listId: string, id: string) {
-    const { data: wish, error } = await supabase.from("wishes").select("*").eq("listId", listId).eq("id", id)
+export async function getWish(listId: string, id: string | number) {
+    const numericId = Number(id);
+    if (Number.isNaN(numericId)) return null;
+
+    const { data: wish, error } = await supabase.from("wishes").select("*").eq("listId", listId).eq("id", numericId)
         .maybeSingle();
 
     if (error) {
@@ -206,7 +209,7 @@ export async function createWish({ url, name, price, comment, listId, picture }:
     return data;
 }
 
-export async function updateWish(listId: string, wishId: string, body: {
+export async function updateWish(listId: string, wishId: string | number, body: {
     bought_by?: string | null
     comment?: string | null
     created_at?: string
@@ -215,9 +218,12 @@ export async function updateWish(listId: string, wishId: string, body: {
     price?: number | null
     url?: string | null
 }) {
+    const numericWishId = Number(wishId);
+    if (Number.isNaN(numericWishId)) return null;
+
     const { data, error } = await supabase.from("wishes").update(body).eq("listId", listId).eq(
         "id",
-        wishId,
+        numericWishId,
     ).select();
 
     if (error) {
@@ -228,10 +234,13 @@ export async function updateWish(listId: string, wishId: string, body: {
     return data
 }
 
-export async function deleteWish(listId: string, wishId: string) {
+export async function deleteWish(listId: string, wishId: string | number) {
+    const numericWishId = Number(wishId);
+    if (Number.isNaN(numericWishId)) return null;
+
     const { data, error } = await supabase.from("wishes").delete().eq("listId", listId).eq(
         "id",
-        wishId,
+        numericWishId,
     ).select();
 
     if (error) {
@@ -247,8 +256,8 @@ const REGION = "eu-west-3";
 
 async function loadS3Sdk() {
     const [{ S3Client, PutObjectCommand }, { getSignedUrl }] = await Promise.all([
-        import("npm:@aws-sdk/client-s3"),
-        import("npm:@aws-sdk/s3-request-presigner"),
+        import("@aws-sdk/client-s3"),
+        import("@aws-sdk/s3-request-presigner"),
     ]);
 
     const s3Client = new S3Client({

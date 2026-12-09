@@ -1,4 +1,4 @@
-import { Application } from "jsr:@oak/oak/application";
+import { Application } from "@oak/oak/application";
 import ListRouter from "./src/routes.ts";
 
 const app = new Application();
