@@ -8,11 +8,21 @@ export async function getList(id: string) {
             referencedTable: "wishes",
             ascending: false,
         },
+    ).order(
+        // Secondary key: without it the order inside each block is undefined and a
+        // guest's list reshuffles after every reservation.
+        "created_at",
+        {
+            referencedTable: "wishes",
+            ascending: true,
+        },
     ).eq("id", id).maybeSingle();
 
+    // Throwing, not returning null: a null here used to become a 404, so every
+    // user was told their list had been deleted whenever the database hiccuped.
     if (error) {
         console.error(error)
-        return null
+        throw new Error("La base de données est momentanément indisponible")
     }
 
     return data;
@@ -34,7 +44,7 @@ export async function getGroup(id: string) {
 
     if (error) {
         console.error(error)
-        return null
+        throw new Error("La base de données est momentanément indisponible")
     }
 
     return data;
@@ -209,29 +219,71 @@ export async function createWish({ url, name, price, comment, listId, picture }:
     return data;
 }
 
-export async function updateWish(listId: string, wishId: string | number, body: {
-    bought_by?: string | null
-    comment?: string | null
-    created_at?: string
-    name?: string | null
-    picture?: string | null
-    price?: number | null
-    url?: string | null
-}) {
+/**
+ * Claiming a gift must not be a blind overwrite. Two visitors with the page open
+ * could both click "Je réserve", the second UPDATE would silently replace the
+ * first, and both were told they had it — the exact duplicate purchase this
+ * feature exists to prevent. The update therefore only matches a wish that is
+ * still free, or already held by the same person (so a retry is not a conflict).
+ */
+export async function claimWish(listId: string, wishId: string | number, boughtBy: string) {
     const numericWishId = Number(wishId);
-    if (Number.isNaN(numericWishId)) return null;
+    if (Number.isNaN(numericWishId)) return { status: "invalid" } as const;
 
-    const { data, error } = await supabase.from("wishes").update(body).eq("listId", listId).eq(
-        "id",
-        numericWishId,
-    ).select();
+    // PostgREST filter values are comma-separated, so the name must be quoted.
+    const quoted = `"${boughtBy.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+
+    const { data, error } = await supabase
+        .from("wishes")
+        .update({ bought_by: boughtBy })
+        .eq("listId", listId)
+        .eq("id", numericWishId)
+        .or(`bought_by.is.null,bought_by.eq.${quoted}`)
+        .select();
 
     if (error) {
         console.error(error)
-        return null
+        throw new Error("La base de données est momentanément indisponible")
     }
 
-    return data
+    if (data && data.length > 0) {
+        return { status: "ok", wish: data[0] } as const;
+    }
+
+    // Zero rows: either the wish is gone, or somebody else got there first.
+    const { data: current } = await supabase
+        .from("wishes")
+        .select("bought_by")
+        .eq("listId", listId)
+        .eq("id", numericWishId)
+        .maybeSingle();
+
+    if (!current) return { status: "missing" } as const;
+    return { status: "taken", boughtBy: current.bought_by } as const;
+}
+
+/**
+ * Releasing stays unconditional: the UI deliberately lets someone take over a
+ * reservation ("Oui, je suis Marie"), so the server cannot require a holder.
+ */
+export async function releaseWish(listId: string, wishId: string | number) {
+    const numericWishId = Number(wishId);
+    if (Number.isNaN(numericWishId)) return { status: "invalid" } as const;
+
+    const { data, error } = await supabase
+        .from("wishes")
+        .update({ bought_by: null })
+        .eq("listId", listId)
+        .eq("id", numericWishId)
+        .select();
+
+    if (error) {
+        console.error(error)
+        throw new Error("La base de données est momentanément indisponible")
+    }
+
+    if (!data || data.length === 0) return { status: "missing" } as const;
+    return { status: "ok", wish: data[0] } as const;
 }
 
 export async function deleteWish(listId: string, wishId: string | number) {

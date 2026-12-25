@@ -1,6 +1,7 @@
 import { Router } from "@oak/oak/router";
 import {
     addListToGroup,
+    claimWish,
     createGroup,
     createList,
     createWish,
@@ -10,10 +11,10 @@ import {
     getList,
     getPresignedUploadUrl,
     getWish,
+    releaseWish,
     removeListFromGroup,
     updateGroup,
     updateList,
-    updateWish,
     uploadFile
 } from "./services.ts";
 
@@ -130,15 +131,54 @@ router.put(
     "/list/:listId/wishes/:wishId/toggle",
     async ({ params, response, request }) => {
         const { listId, wishId } = params;
-        const { bought_by } = await request.body.json();
 
-        const wish = await updateWish(listId, wishId, { bought_by });
-
-        if (!wish) {
-            response.status = 500;
+        let body: { bought_by?: unknown };
+        try {
+            body = await request.body.json();
+        } catch {
+            response.status = 400;
+            response.body = { error: "Corps de requête invalide" };
+            return;
         }
 
-        response.body = wish;
+        const raw = body?.bought_by;
+        if (raw !== null && typeof raw !== "string") {
+            response.status = 400;
+            response.body = { error: "bought_by doit être une chaîne ou null" };
+            return;
+        }
+
+        const name = typeof raw === "string" ? raw.trim() : null;
+        if (name !== null && (name.length < 2 || name.length > 16)) {
+            response.status = 400;
+            response.body = { error: "Prénom invalide" };
+            return;
+        }
+
+        const result = name === null
+            ? await releaseWish(listId, wishId)
+            : await claimWish(listId, wishId, name);
+
+        switch (result.status) {
+            case "ok":
+                response.body = [result.wish];
+                return;
+            case "invalid":
+                response.status = 400;
+                response.body = { error: "Identifiant de souhait invalide" };
+                return;
+            case "missing":
+                response.status = 404;
+                response.body = { error: "Ce souhait n'existe plus" };
+                return;
+            case "taken":
+                response.status = 409;
+                response.body = {
+                    error: `Trop tard : ${result.boughtBy} vient de réserver ce cadeau`,
+                    bought_by: result.boughtBy,
+                };
+                return;
+        }
     },
 );
 
@@ -146,6 +186,14 @@ router.delete("/list/:listId/wishes/:wishId", async ({ params, response }) => {
     const { listId, wishId } = params;
 
     const deleted = await deleteWish(listId, wishId);
+
+    // An empty array means nothing matched; answering 200 told the client a
+    // deletion had happened and the wish reappeared on the next refetch.
+    if (!deleted || deleted.length === 0) {
+        response.status = 404;
+        response.body = { error: "Ce souhait n'existe plus" };
+        return;
+    }
 
     response.body = deleted;
 });
